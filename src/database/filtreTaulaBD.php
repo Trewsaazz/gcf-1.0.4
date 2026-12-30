@@ -72,12 +72,15 @@ class filtreTaulaBD
              if($this->query !== null)
              {
                 $this->query->tanca_consulta();
-                unset($this->query);
+                $this->query = null;
              }
       }
 
       private function DoQuery($id="")
       {
+          // Alliberem la consulta anterior abans de crear-ne una de nova.
+          $this->allibera();
+
           $fieldsStr = "*";
           if ($this->where) $where = "where ".$this->where;
           if (count($this->fields)>0)
@@ -140,5 +143,11 @@ class filtreTaulaBD
                  filtreTaulaBD::$instance = new filtreTaulaBD($parent);
 
              return filtreTaulaBD::$instance;
+      }
+
+
+      public function __destruct()
+      {
+             $this->allibera();
       }
 }

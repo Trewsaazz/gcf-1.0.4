@@ -37,8 +37,11 @@ class DataBaseService extends DataBaseServiceBase
 
     public function Close() : void
     {
-           if ($this->service)
-              ibase_service_detach($this->service);
+           if (is_resource($this->service))
+           {
+              @ibase_service_detach($this->service);
+              $this->service = null;
+           }
     }
 
     /**

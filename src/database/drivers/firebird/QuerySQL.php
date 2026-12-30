@@ -12,11 +12,10 @@ class QuerySQL extends queryBase
 
       private array $typesDefinition = [];
 
-      protected mixed $hndTrans;
+      protected mixed $hndTrans = null;
 
       public function __construct(dataBaseConn $db)
       {
-             $this->hndTrans = null;
              parent::__construct($db);
       }
 
@@ -24,40 +23,65 @@ class QuerySQL extends queryBase
       {
             return($this->myEof);
       }
-     
+
       public function Skip() : bool
       {
              $this->rowActual++;
-             if(!$this->Eof()) 
+             if ($this->myEof || !is_resource($this->result))
              {
-                $fetchFunc = $this->assoc ? "ibase_fetch_assoc" : "ibase_fetch_row";
-                if(!($row = @$fetchFunc($this->result)))
-                   $this->myEof = true;
-
-                $this->row = ($row === false) ? [] : $row;
-
-                return true;
+                $this->myEof = true;
+                $this->row = [];
+                return false;
              }
-              
-             return false;
+
+             $fetchFunc = $this->assoc ? "ibase_fetch_assoc" : "ibase_fetch_row";
+             $row = @$fetchFunc($this->result);
+
+             if ($row === false)
+             {
+                $this->myEof = true;
+                $this->row = [];
+                return false;
+             }
+
+             $this->row = $row;
+             return true;
       }
 
-    /**
-     * @return resource
-     * @throws errorQuerySQL
-     */
+      /**
+       * php-firebird 6.x: el resource devuelto por ibase_query() ES el statement
+       * (con su cursor abierto). ibase_free_result() lo cierra y libera por
+       * completo; en extensiones anteriores libera el resource de resultado.
+       * No hace falta ibase_free_query(): éste sólo aplica a ibase_prepare().
+       */
+      private function freeResult() : void
+      {
+             if (is_resource($this->result))
+                @ibase_free_result($this->result);
+
+             $this->result = null;
+      }
+
+      /**
+       * @return mixed resource (SELECT) | int|true (DML) en php-firebird 6.x
+       * @throws errorQuerySQL
+       */
       public function Execute() : mixed
       {
              $this->rows = 0;
              $this->rowActual = 0;
 
-             // Si existeix una transaccio iniciada, aleshores executam aquesta sentencia dins la TX
-          $cnx = $this->hndTrans ?? $this->connDb;
+             // Alliberem sempre el resultat anterior abans de crear-ne un de nou.
+             $this->freeResult();
 
-          if($this->result !== null && gettype($this->result) === "resource")
-            {
-                  @ibase_free_result($this->result);
-            }
+             // Si existeix una transaccio iniciada, aleshores executam aquesta sentencia dins la TX
+             $cnx = $this->hndTrans ?? $this->currentConn();
+
+             if (!is_resource($cnx))
+             {
+                $this->error = "Firebird connection is not open";
+                throw new errorQuerySQL($this->error, $this->query);
+             }
 
             $args = $this->params;
              if ($this->blobID)
@@ -67,16 +91,13 @@ class QuerySQL extends queryBase
 
              if ($this->result === false)
              {
-                 $this->error = $this->dataBase->lastError();
-                 if (str_contains($this->error, "too many open handles") || empty($this->error))
-                 {
-                     $this->dataBase->Close();
-                     $this->dataBase->Open();
-                 }
-
-                 if (empty($this->error))
+                 $this->error = (string) $this->dataBase->lastError();
+                 if ($this->error === '')
                      $this->error = "Unknown Firebird API client error";
 
+                 // La reconnexió la decideix el caller (DatabaseConnector::reconnecta()).
+                 // Aquí no podem tancar la connexió: altres QuerySQL poden tenir
+                 // statements oberts que apunten al mateix enlace (6.x).
                  throw new errorQuerySQL($this->error, $this->query);
              }
 
@@ -85,117 +106,150 @@ class QuerySQL extends queryBase
 
              if (preg_match("/^[ \n\r\t]*(select|SELECT)/", $this->query))
              {
-                $this->myEof = false;                 
-                $this->rowActual = -1;  
+                $this->myEof = false;
+                $this->rowActual = -1;
                 $this->Skip();
              }
+             else
+                $this->myEof = true;
 
-             return $this->result; 
-      }         
+             return $this->result;
+      }
 
       final public function LastRecord() : int
       {
-            $i=0;
-            $res = @ibase_query($this->connDb, $this->query, ...$this->params);
-            while(@ibase_fetch_row($res))
-                  $i++;
-            ibase_free_result($res);
-            return $i;
+             $i = 0;
+             $cnx = $this->currentConn();
+             if (!is_resource($cnx))
+                 return 0;
+
+             $res = @ibase_query($cnx, $this->query, ...$this->params);
+             if (!is_resource($res))
+                 return 0;
+
+             while (@ibase_fetch_row($res))
+                   $i++;
+
+             @ibase_free_result($res);
+             return $i;
       }
-      
+
       public function NumFields() : ?int
       {
-          if (!$this->result)
+          if (!is_resource($this->result))
               return null;
 
-          return ibase_num_fields($this->result);
+          $n = @ibase_num_fields($this->result);
+          return $n === false ? null : $n;
       }
 
-      private function GetFieldDef(string $attribute, int $num)
+      private function GetFieldDef(string $attribute, int $num) : mixed
       {
           $queryKey = sha1($this->query);
 
-          if (array_key_exists($queryKey, $this->typesDefinition) &&
-              array_key_exists($num, $this->typesDefinition[$queryKey]))
+          if (!array_key_exists($queryKey, $this->typesDefinition) ||
+              !array_key_exists($num, $this->typesDefinition[$queryKey]))
           {
-              return $this->typesDefinition[$queryKey][$num][$attribute];
+              if (!is_resource($this->result))
+                  return null;
+
+              $def = @ibase_field_info($this->result, $num);
+              $this->typesDefinition[$queryKey][$num] = is_array($def) ? $def : [];
           }
 
-          $this->typesDefinition[$queryKey][$num] = @ibase_field_info($this->result, $num);
-          return $this->typesDefinition[$queryKey][$num][$attribute];
+          return $this->typesDefinition[$queryKey][$num][$attribute] ?? null;
       }
 
       public function GetFieldName($field)
       {
-          if (!$this->result)
+          if (!$this->hasResult())
               return null;
           return $this->GetFieldDef('name', $field);
       }
-      
+
       public function GetFieldType($field)
       {
-	     $def =  @ibase_field_info($this->result, $field);
-         return $def["type"];
+          if (!$this->hasResult())
+              return null;
+          return $this->GetFieldDef('type', $field);
       }
 
       public function GetFieldRelation($field)
       {
-          if (!$this->result)
+          if (!$this->hasResult())
               return null;
           return $this->GetFieldDef('relation', $field);
       }
-      
+
       public function GetFieldAlias($field)
       {
-          if (!$this->result)
+          if (!$this->hasResult())
               return null;
           return $this->GetFieldDef('alias', $field);
       }
 
       public function GetFieldLength($field)
       {
-          if (!$this->result)
+          if (!$this->hasResult())
               return null;
           return $this->GetFieldDef('length', $field);
       }
 
       protected function StoreBLOB($fileDescriptor) : false | string
       {
-            return @ibase_blob_import($this->connDb, $fileDescriptor);
+             $cnx = $this->currentConn();
+             if (!is_resource($cnx))
+                 return false;
+
+             return @ibase_blob_import($cnx, $fileDescriptor);
       }
-      
+
       public function LoadFromBLOB($rowBlob) : string
       {
-            $data = '';            
-            $blobHandler = @ibase_blob_open($this->connDb, $rowBlob);
+             $data = '';
+             $cnx = $this->currentConn();
+             if (!is_resource($cnx))
+                 return $data;
 
-            if (!$blobHandler)
-               return $data;
+             $blobHandler = @ibase_blob_open($cnx, $rowBlob);
+             if (!$blobHandler)
+                 return $data;
 
-            while($blobData = @ibase_blob_get($blobHandler, 100)) 
-                  $data.= $blobData;
+             try {
+                 while (($blobData = @ibase_blob_get($blobHandler, 100)) !== false && $blobData !== '')
+                       $data .= $blobData;
+             } finally {
+                 // El handle de blob és un recurs addicional: s'ha de tancar
+                 // fins i tot si la lectura falla (6.x ho feia automàticament,
+                 // les versions antigues no).
+                 @ibase_blob_close($blobHandler);
+             }
 
-            @ibase_blob_close($blobHandler);
-            return $data;
+             return $data;
       }
 
       public function Commit($idTrans=null) : bool
       {
-			 // Si ens pasen un ID de transsaccio llavors commitam aquella transaccio
-			 // si no, commitam totes les transaccions
+             // Si ens passen un ID de transsaccio llavors commitam aquella transaccio
+             // si no, commitam la transacció d'aquest objecte (o la per defecte).
+             $trans = $idTrans ?? $this->hndTrans ?? $this->currentConn();
+             $this->hndTrans = null;
 
-             unset($this->hndTrans);
-             if ($idTrans === null)
-	             return @ibase_commit($this->connDb);  
-			 return @ibase_commit($idTrans);
+             if (!is_resource($trans))
+                 return false;
+
+             return (bool) @ibase_commit($trans);
       }
 
       public function Rollback($idTrans=null)  : bool
       {
-             unset($this->hndTrans);
-             if ($idTrans === null)
-	             return @ibase_rollback($this->connDb);
-			 return @ibase_rollback($idTrans);
+             $trans = $idTrans ?? $this->hndTrans ?? $this->currentConn();
+             $this->hndTrans = null;
+
+             if (!is_resource($trans))
+                 return false;
+
+             return (bool) @ibase_rollback($trans);
       }
 
     /**
@@ -204,9 +258,20 @@ class QuerySQL extends queryBase
      */
       public function BeginTrans()
       {
-             unset($this->hndTrans);
-             if (!($hndTrans = @ibase_trans(IBASE_CONCURRENCY, $this->connDb)))
-				throw new errorTransSQL($this->dataBase->lastError());
+             // Si ja hi havia una transacció oberta, la tanquem abans de crear-ne
+             // una altra; si no, el seu handle es perdria sense commit/rollback.
+             if (is_resource($this->hndTrans))
+             {
+                 @ibase_rollback($this->hndTrans);
+                 $this->hndTrans = null;
+             }
+
+             $cnx = $this->currentConn();
+             if (!is_resource($cnx))
+                 throw new errorTransSQL("Firebird connection is not open");
+
+             if (!($hndTrans = @ibase_trans(IBASE_CONCURRENCY, $cnx)))
+                 throw new errorTransSQL((string) $this->dataBase->lastError());
 
              $this->hndTrans = $hndTrans;
              return $hndTrans;
@@ -214,19 +279,34 @@ class QuerySQL extends queryBase
 
       public function NextID($generatorID)
       {
-             return @ibase_gen_id($generatorID,1);
+             // El tercer argument és obligatori en la pràctica: sense ell s'usa
+             // "l'última connexió oberta", que pot ser una altra.
+             $cnx = $this->currentConn();
+             if (!is_resource($cnx))
+                 return false;
+
+             return @ibase_gen_id($generatorID, 1, $cnx);
       }
 
       public function Close() : void
       {
-            if($this->result !== null && gettype($this->result) === "resource")
-            {
-                @ibase_free_result($this->result);
-            }
-                
-            $this->myEof = false;                                      
-            $this->rows=-1;
-            $this->rowActual=-1;
-            $this->result=null;
+             $this->freeResult();
+
+             // Una transacció oberta també manté handles al servidor.
+             if (is_resource($this->hndTrans))
+             {
+                 @ibase_rollback($this->hndTrans);
+                 $this->hndTrans = null;
+             }
+
+             $this->myEof = false;
+             $this->rows = -1;
+             $this->rowActual = -1;
+      }
+
+      public function __destruct()
+      {
+             $this->Close();
+             parent::__destruct();
       }
 }

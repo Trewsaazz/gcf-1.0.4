@@ -16,6 +16,8 @@ class SQLQuery
      */
     private queryBase $consulta;
 
+    private DatabaseConnector $db;
+
     /**
      * @var ?cachePlugin
      */
@@ -25,7 +27,7 @@ class SQLQuery
 
     private stdClass $queryObj;
 
-    public readonly string $firmaLastQuery;
+    public string $firmaLastQuery = '';
 
     private int $rowCount;
 
@@ -50,6 +52,7 @@ class SQLQuery
             throw new errorDriverDB("No trob el driver $className");
 
         $this->consulta = new $className($db->dataBase);
+        $this->db = $db;
 
         if (!empty($cache))
             $this->cache = $cache;
@@ -79,6 +82,26 @@ class SQLQuery
     }
 
     /**
+     * Executa la sentència. Si el servidor ha esgotat els handles, tanquem els
+     * statements registrats i reconnectem amb el mateix Connector (una sola
+     * vegada) abans de tornar-ho a provar.
+     *
+     * @throws errorQuerySQL
+     */
+    private function executeQuery(string $query) : mixed
+    {
+        try {
+            return $this->consulta->Query($query);
+        } catch (errorQuerySQL $e) {
+            if (!$e->isTooManyHandles())
+                throw $e;
+
+            $this->db->reconnecta();
+            return $this->consulta->Query($query);
+        }
+    }
+
+    /**
      * @param string $query
      * @param bool $assoc
      * @return mixed
@@ -90,34 +113,41 @@ class SQLQuery
         $params ??= [];
         $this->consulta->assoc = $assoc;
         $this->consulta->params = $params;
+        $this->consulta->query = $query;
         $resCons = null;
 
         if (isset($this->cache))
         {
+            $this->rowCount = -1;
+
             $objectName = "G";
             if (preg_match("/^[ \n\r\t]*(select|SELECT).+(from|FROM)[ \n\r\t]*([a-zA-Z0-9_]+)[ \n\r\t]*/", $query, $queryParts)) {
                 $objectName = $queryParts[3];
             }
-            $this->firmaLastQuery = "QUERY:$objectName:".sha1($query . ($params ? serialize($params) : ''));
+            // Canviem la clau (V2) per invalidar les entrades antigues, que
+            // contenien un queryBase serialitzat amb el seu statement obert.
+            $this->firmaLastQuery = "QUERYV2:$objectName:".sha1($query . ($params ? serialize($params) : ''));
             $cachedQuery = $this->cache->get($this->firmaLastQuery);
             if ($cachedQuery === false)
             {
                 $this->initialGet = true;
-                $resCons = $this->consulta->Query($query);
+                $resCons = $this->executeQuery($query);
                 $queryObj = new stdClass;
-                $queryObj->consulta = $this->consulta;
+                // Només dades: cap objecte amb recursos de BBDD dins la cache.
                 $queryObj->rowTypes = $this->extractFieldTypes();
                 $queryObj->allRows = [ $this->consulta->row ];
                 $this->cache->set($this->firmaLastQuery, $queryObj, self::DEFAULT_CACHED_QUERY_EXPIRE);
                 $this->queryObj = $queryObj;
             } else {
-                unset($this->consulta);
+                $this->initialGet = false;
+                // Reutilitzem el queryBase d'aquest objecte i alliberem qualsevol
+                // resultat anterior. Mai restaurarem un queryBase des de la cache.
+                $this->consulta->Close();
                 $this->queryObj = $cachedQuery;
-                $this->consulta = $this->queryObj->consulta;
                 $this->consulta->row = $this->queryObj->allRows[++$this->rowCount];
             }
         } else
-            $resCons = $this->consulta->Query($query);
+            $resCons = $this->executeQuery($query);
 
         $this->row = $this->consulta->row;
         return $resCons;
@@ -285,7 +315,7 @@ class SQLQuery
     {
         if (isset($this->cache)) {
             if ($this->initialGet) {
-                $this->cache->set($this->firmaLastQuery, $this->queryObj);
+                $this->cache->set($this->firmaLastQuery, $this->queryObj, self::DEFAULT_CACHED_QUERY_EXPIRE);
             }
         }
         $this->consulta->Close();

@@ -20,11 +20,12 @@ class QuerySQL extends queryBase
       
       public function Execute() 
       {
-             $this->result = 0;
+             // Alliberem el resultat anterior abans de sobreescriure'l.
+             $this->Close();
              $this->rows = 0;
              $this->rowActual = 0;
              
-             if (!($this->result = @sasql_query($this->connDb, $this->query)))
+             if (!($this->result = @sasql_query($this->currentConn(), $this->query)))
                 throw new errorQuerySQL($this->dataBase->lastError());
              
              if (preg_match("/^[ \n\r\t]*(select|SELECT)/", $this->query))
@@ -64,12 +65,12 @@ class QuerySQL extends queryBase
          
       public function Commit($idTrans)
       {
-             return @sasql_commit($this->connDb);  
+             return @sasql_commit($this->currentConn());
       }
 
       public function Rollback($idTrans)
       {
-             return @sasql_rollback($this->connDb);
+             return @sasql_rollback($this->currentConn());
       }
       
       public function Close() 

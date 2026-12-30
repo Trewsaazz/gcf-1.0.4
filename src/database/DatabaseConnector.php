@@ -46,31 +46,31 @@ class DatabaseConnector
 
       public function __construct(string $cadConn, string $user, string $passwd, ConnectionMode $mode=ConnectionMode::NORMAL, string $drv="firebird", ?string $my_role="")
       {
-			 if (empty($drv))
-				throw new errorDriverDB("Driver not defined!");
+		 if (empty($drv))
+			throw new errorDriverDB("Driver not defined!");
 
-             $this->drv = strtolower($drv);
-             $this->className = "gcf\\database\\drivers\\$this->drv\\Connector";
-             if(!class_exists($this->className))
-				throw new errorDriverDB("Class $this->className not exists in your PHP installation");
+         $this->drv = strtolower($drv);
+         $this->className = "gcf\\database\\drivers\\$this->drv\\Connector";
+         if(!class_exists($this->className))
+			throw new errorDriverDB("Class $this->className not exists in your PHP installation");
 
-             $this->properties = new DataBaseConnProps($user, $passwd, $cadConn);
+         $this->properties = new DataBaseConnProps($user, $passwd, $cadConn);
 
-             if (!empty($my_role))
-			    $this->myRole = $my_role;
+         if (!empty($my_role))
+		    $this->myRole = $my_role;
 
-			 $this->mode = $mode;
+		 $this->mode = $mode;
 
-			 $this->connecta();
+		 $this->connecta();
       }
 
 	  private function connecta() : void
 	  {
-             $this->dataBase = new $this->className(
-                 $this->properties,
-                 $this->myRole,
-                 $this->mode
-             );
+         $this->dataBase = new $this->className(
+             $this->properties,
+             $this->myRole,
+             $this->mode
+         );
 	  }
 
     /**
@@ -86,11 +86,11 @@ class DatabaseConnector
 
              $className = "gcf\\database\\drivers\\$this->drv\\DataBaseService";
 
-			 if(!class_exists($className))
-				throw new errorDriverDB("Class $className not exists in your PHP installation");
+		 if(!class_exists($className))
+			throw new errorDriverDB("Class $className not exists in your PHP installation");
 
-             $this->service = new $className($this->properties->cadConn, $usrAdmin, $passwdAdmin);
-             return $this->service;
+		 $this->service = new $className($this->properties->cadConn, $usrAdmin, $passwdAdmin);
+         return $this->service;
       }
 
       public function endoll_db() : dataBaseConn
@@ -103,14 +103,25 @@ class DatabaseConnector
              $this->dataBase->Close();
       }
 
+      public function isConnected() : bool
+      {
+             return $this->dataBase->isOpen();
+      }
+
+    /**
+     * Reconnecta sense substituir l'objecte Connector: les consultes que encara
+     * existeixen segueixen registrades en el mateix Connector i tornen a resoldre
+     * el resource de connexió a travès de currentConn().
+     */
       public function reconnecta() : void
       {
-               $this->desconnecta();
-               $this->connecta();
+             $this->desconnecta();
+             $this->dataBase->Open();
       }
 
       public function __destruct()
       {
-             $this->dataBase->Close();
+             if (isset($this->dataBase))
+                $this->dataBase->Close();
       }
 }

@@ -10,6 +10,9 @@ use gcf\database\drivers\errorDatabaseDriver;
 
 class Connector extends dataBaseConn
 {
+    private DataBaseConnProps $props;
+    private ConnectionMode $mode;
+
     /**
      * @param DataBaseConnProps $props
      * @param string $role
@@ -18,35 +21,45 @@ class Connector extends dataBaseConn
      * @throws errorDatabaseDriver
      */
     public function __construct(DataBaseConnProps $props, string $role, ConnectionMode $mode=ConnectionMode::NORMAL)
-      {
-             $funcConn = ($mode == ConnectionMode::NORMAL) ? "pg_connect" : "pg_pconnect";
+    {
+             $this->props = $props;
+             $this->mode = $mode;
+
+             $this->Open();
+    }
+
+    public function Open() : void
+    {
+             $funcConn = ($this->mode == ConnectionMode::NORMAL) ? "pg_connect" : "pg_pconnect";
              if (!function_exists($funcConn))
                 throw new errorDatabaseDriver("$funcConn not installed in your PHP!");
 
-             $cadConn = "$props->cadConn user=$props->user password=$props->passwd";
-                
+             $cadConn = "{$this->props->cadConn} user={$this->props->user} password={$this->props->passwd}";
+
              if (!($this->connDb = @$funcConn($cadConn)))
                 throw new errorDatabaseConnection("Error connecting to PostgresSQL");
-      }
-	  
+    }
+
       public function Close()
       {
-             if ($this->connDb)
-    	        @pg_close($this->connDb);
-      }   
-      
+             $this->closeQueries();
+
+             if ($this->connDb !== null)
+                @pg_close($this->connDb);
+
+             $this->connDb = null;
+      }
+
       public function lastError()
       {
-	 	    return pg_errormessage($this->connDb);
+             if ($this->connDb === null)
+                return "";
+
+             return pg_errormessage($this->connDb);
       }
-      
+
       public function __destruct()
       {
 	    $this->Close();
       }
-
-    public function Open() : void
-    {
-        // TODO: Implement Open() method.
-    }
 }

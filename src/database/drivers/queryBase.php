@@ -5,17 +5,17 @@ namespace gcf\database\drivers;
 abstract class queryBase 
 {
 	protected dataBaseConn $dataBase;
-    protected mixed $connDb;
+    protected mixed $connDb = null;
 
 	protected int $rowActual, $rows;
-	protected $result;
-	protected $error;
+	protected $result = null;
+	protected string $error = '';
 	protected false|string|null $blobID = false;
 
     public array $row = [];
     public bool $assoc = false;
 
-    public string $query;
+    public string $query = '';
 
     public array $params = [];
 
@@ -24,6 +24,7 @@ abstract class queryBase
 		$this->dataBase = $db;
 		$this->connDb = $db->connDb;
 		$this->rowActual = $this->rows = -1;
+        $db->registerQuery($this);
 	}
 
     /**
@@ -50,14 +51,56 @@ abstract class queryBase
     abstract public function LoadFromBLOB($rowBlob);
     abstract protected function StoreBLOB($fileDescriptor);
 
-    public function GetConn() : dataBaseConn
+    /**
+     * Resource de conexión crudo (el que esperan ibase_query(), ibase_trans(), ...).
+     * El tipo `resource` no se puede declarar en PHP, por eso el retorno es mixed.
+     */
+    public function GetConn() : mixed
     {
            return($this->connDb);
     }
 
-    public function ChangeConnection(dataBaseConn $connDb) : void
+    /**
+     * Resuelve siempre el enlace actual de la conexión compartida. Así, después de
+     * un reconnect(), ninguna consulta sigue usando un resource antiguo.
+     */
+    protected function currentConn() : mixed
     {
-           $this->connDb = $connDb;
+        // Sincronitzem la foto $this->connDb (drivers antics, GetConn()).
+        return $this->connDb = $this->dataBase->connDb;
+    }
+
+    public function hasResult() : bool
+    {
+        // resource (Firebird) o object (PgSql\Result a PHP >= 8.1)
+        return is_resource($this->result) || is_object($this->result);
+    }
+
+    /**
+     * Acepta tanto un resource como un dataBaseConn (para compatibilidad).
+     */
+    public function ChangeConnection(mixed $connDb) : void
+    {
+        $this->Close();
+        if ($connDb instanceof dataBaseConn) {
+            $this->dataBase->unregisterQuery($this);
+            $this->dataBase = $connDb;
+            $connDb->registerQuery($this);
+            $connDb = $connDb->connDb;
+        }
+        $this->connDb = $connDb;
+    }
+
+    /**
+     * Cierra los recursos de esta consulta, reconecta la conexión compartida y
+     * sincroniza el enlace. Todas las consultas registradas verán el nuevo enlace.
+     */
+    public function reconnect() : void
+    {
+        $this->Close();
+        $this->dataBase->Close();
+        $this->dataBase->Open();
+        $this->connDb = $this->currentConn();
     }
 
     /**
@@ -122,6 +165,7 @@ abstract class queryBase
 
 	public function __destruct()
 	{
+           $this->dataBase->unregisterQuery($this);
            $this->Close();
 	}
 

@@ -124,4 +124,18 @@ class ResultSet implements Iterator
     {
         return !$this->query->Eof();
     }
+
+    /**
+     * Allibera el statement/resultat que manté obert aquest ResultSet.
+     * És idempotent: tanca_consulta() ja no fa res si no hi ha resultat.
+     */
+    public function close() : void
+    {
+        $this->query->tanca_consulta();
+    }
+
+    public function __destruct()
+    {
+        $this->close();
+    }
 }

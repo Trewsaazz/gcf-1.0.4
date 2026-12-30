@@ -473,6 +473,8 @@ abstract class DataMapper
 		}
   	    $this->lastQuery = $query;
         $this->lastParams = $params;
+        // No acumulem el statement de la consulta anterior.
+        $this->result?->close();
         $this->result = new ResultSet($cons, $this->primaryKey); //, $this->BLOBLoad);
 
         return true;
@@ -613,7 +615,8 @@ abstract class DataMapper
         if ($this->autoCommit && $this->useCommonTransact && $this->commonTransId)
             $this->commonQuery->ferCommit($this->commonTransId);
 
-        // Force to close common query object
+        // Alliberem el statement de l'últim ResultSet i el de la consulta comuna.
+        $this->result?->close();
         $this->commonQuery->tanca_consulta();
     }
 }

@@ -24,11 +24,12 @@ class QuerySQL extends queryBase
       
       public function Execute() 
       {
-             $this->result = 0;
+             // Alliberem el statement anterior abans de sobreescriure'l.
+             $this->Close();
              $this->rows = 0;
              $this->rowActual = 0;            
   
-             if (!$this->stmt = @OCIParse($this->connDb, $this->query)) 
+             if (!$this->stmt = @OCIParse($this->currentConn(), $this->query))
                  throw new errorQuerySQL($this->dataBase->lastError());
                                       
              if (!@OCIexecute($this->stmt))
@@ -80,9 +81,10 @@ class QuerySQL extends queryBase
 
       public function Close() 
       {
-            if($this->stmt || $this->result) 
+            if($this->stmt || $this->result)
                 @ocifreestatement($this->stmt);
-  
+
+            $this->stmt = null;
             $this->rows=-1;
             $this->rowActual=-1;
             $this->result=0;

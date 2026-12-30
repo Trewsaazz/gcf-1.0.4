@@ -23,19 +23,19 @@ class errorQuerySQL extends Exception
 
     public function isConnectionError() : bool
     {
-        return ( preg_match("/database .+ shutdown/", $this->message) ||
+        return ( preg_match("/database .+ shutdown/i", $this->message) ||
             str_ends_with($this->message, "Broken pipe") ||
             str_starts_with($this->message, "Unable to complete network request"));
     }
 
     public function isTooManyHandles() : bool
     {
-        return (  preg_match("/too many open handles/", $this->message) );
+        return (  preg_match("/too many open handles/i", $this->message) );
     }
 
     public function isInvalidRequest() : bool
     {
-        return (  preg_match("/invalid request handle/", $this->message) );
+        return (  preg_match("/invalid request handle/i", $this->message) );
     }
 
     public function isUnrecoverable() : bool

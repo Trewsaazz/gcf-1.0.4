@@ -7,7 +7,7 @@ abstract class DataBaseService
 {
      protected string $host;
      protected string $user, $passwd;
-     protected mixed $service;
+     protected mixed $service = null;
 
     /**
      * @var stdClass

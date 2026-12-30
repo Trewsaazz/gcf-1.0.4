@@ -21,11 +21,12 @@ class QuerySQL extends queryBase
       
       public function Execute() 
       {
-             $this->result = 0;
+             // Alliberem el resultat anterior abans de sobreescriure'l.
+             $this->Close();
              $this->rows = 0;
              $this->rowActual = 0;            
 
-             if (!($this->result = @pg_exec($this->connDb,$this->query)))
+             if (!($this->result = @pg_exec($this->currentConn(),$this->query)))
                 throw new errorQuerySQL($this->dataBase->lastError());
 
              if (preg_match("/^[ \n\r\t]*(select|SELECT)/", $this->query))
@@ -89,11 +90,11 @@ class QuerySQL extends queryBase
              $buffer = stream_get_contents($fileDescriptor);
 
              $this->BeginTrans();
-             $this->oid = pg_lo_create($this->connDb);
+             $this->oid = pg_lo_create($this->currentConn());
 
              // TODO: Do pg_exec with insert or update, here!
 
-             $handle = pg_lo_open($this->connDb, $this->oid, "w");
+             $handle = pg_lo_open($this->currentConn(), $this->oid, "w");
              pg_lo_write($handle, $buffer);
              pg_lo_close($handle);
              $this->Commit();
@@ -103,7 +104,7 @@ class QuerySQL extends queryBase
       {
              $data = '';
              $this->BeginTrans();
-             $lOID = pg_lo_open($this->connDb, $rowBlob, "r");
+             $lOID = pg_lo_open($this->currentConn(), $rowBlob, "r");
 
              while ($blobData = pg_lo_read($lOID, 100))
                    $data.= $blobData;
