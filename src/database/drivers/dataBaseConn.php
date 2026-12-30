@@ -48,6 +48,17 @@ abstract class dataBaseConn implements DBConnection
         $this->queries?->offsetUnset($query);
     }
 
+    /**
+     * Hi ha algun cursor o transacció oberta? Reconnectar els perdria sense avisar.
+     */
+    public function isBusy() : bool
+    {
+        foreach ($this->queries ?? [] as $query => $_)
+            if ($query->isBusy())
+                return true;
+        return false;
+    }
+
     public function isOpen() : bool
     {
         return $this->connDb !== null &&

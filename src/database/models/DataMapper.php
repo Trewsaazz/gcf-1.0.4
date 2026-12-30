@@ -379,8 +379,7 @@ abstract class DataMapper
         	}
 		}
   	    $this->lastQuery = $query;
-        // No acumulem el statement de la consulta anterior.
-        $this->result?->close();
+        // Sense close() explicit: un foreach extern pot estar llegint l'anterior, que es tanca sol al destruir-se.
         $this->result = new ResultSet($cons, $this->primaryKey); //, $this->BLOBLoad);
 
         return true;

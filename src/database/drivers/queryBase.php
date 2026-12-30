@@ -68,6 +68,11 @@ abstract class queryBase
         return $this->connDb = $this->dataBase->connDb;
     }
 
+    public function isBusy() : bool
+    {
+        return $this->hasResult();
+    }
+
     public function hasResult() : bool
     {
         // resource (Firebird) o object (PgSql\Result a PHP >= 8.1)
