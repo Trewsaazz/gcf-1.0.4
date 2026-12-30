@@ -111,7 +111,7 @@ class QuerySQL extends queryBase
                 $this->Skip();
              }
              else
-                $this->myEof = true;
+                $this->myEof = !is_resource($this->result);
 
              return $this->result;
       }
@@ -292,16 +292,16 @@ class QuerySQL extends queryBase
       {
              $this->freeResult();
 
-             // Una transacció oberta també manté handles al servidor.
-             if (is_resource($this->hndTrans))
-             {
-                 @ibase_rollback($this->hndTrans);
-                 $this->hndTrans = null;
-             }
-
+             // La transacció no es toca: es pot fer ferCommit($id) després de tanca_consulta().
+             // Si ningú la referencia, l'extensió ja en fa rollback.
              $this->myEof = false;
              $this->rows = -1;
              $this->rowActual = -1;
+      }
+
+      public function isBusy() : bool
+      {
+             return parent::isBusy() || is_resource($this->hndTrans);
       }
 
       public function __destruct()

@@ -84,7 +84,8 @@ class SQLQuery
     /**
      * Executa la sentència. Si el servidor ha esgotat els handles, tanquem els
      * statements registrats i reconnectem amb el mateix Connector (una sola
-     * vegada) abans de tornar-ho a provar.
+     * vegada) abans de tornar-ho a provar. Si hi ha cursors o transaccions
+     * obertes no reconnectem: es perdrien, i val més que arribi l'excepció.
      *
      * @throws errorQuerySQL
      */
@@ -93,7 +94,7 @@ class SQLQuery
         try {
             return $this->consulta->Query($query);
         } catch (errorQuerySQL $e) {
-            if (!$e->isTooManyHandles())
+            if (!$e->isTooManyHandles() || $this->db->dataBase->isBusy())
                 throw $e;
 
             $this->db->reconnecta();
